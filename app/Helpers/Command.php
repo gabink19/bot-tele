@@ -861,12 +861,12 @@ class Command
             '2024' => ['tanggal' => '2024-03-25', 'teks' => '25 Maret 2024 (100%)'],
             '2025' => ['tanggal' => '2025-03-25', 'teks' => '25 Maret 2025 (100%)'],
             '2026' => ['tanggal' => '2026-03-31', 'teks' => '31 Maret 2026 (100%)'],
-            '2027' => ['tanggal' => '2027-03-31', 'teks' => '31 Maret 2027 (100%)', 'prediksi' => true],
-            '2028' => ['tanggal' => '2028-03-31', 'teks' => '31 Maret 2028 (100%)', 'prediksi' => true],
+            '2027' => ['tanggal' => '2027-03-31', 'teks' => '31 Maret 2027', 'prediksi' => true],
+            '2028' => ['tanggal' => '2028-03-31', 'teks' => '31 Maret 2028', 'prediksi' => true],
             // 31 Mar 2029 Sabtu & 30 Mar 2029 Jumat Agung (libur) -> Kamis 29 Mar 2029
-            '2029' => ['tanggal' => '2029-03-29', 'teks' => '29 Maret 2029 (100%)', 'prediksi' => true],
+            '2029' => ['tanggal' => '2029-03-29', 'teks' => '29 Maret 2029', 'prediksi' => true],
             // 31 Mar 2030 Minggu -> Jumat 29 Mar 2030
-            '2030' => ['tanggal' => '2030-03-29', 'teks' => '29 Maret 2030 (100%)', 'prediksi' => true],
+            '2030' => ['tanggal' => '2030-03-29', 'teks' => '29 Maret 2030', 'prediksi' => true],
         ];
 
         return self::formatJadwalTahunan($list, "Bonus cair hari ini cuy");
