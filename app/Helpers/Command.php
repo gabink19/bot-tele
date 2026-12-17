@@ -331,89 +331,40 @@ class Command
 
     public static function mauGajianv2()
     {
-        $hariini = date('Y-m-d');
-        $bulan_sekarang = date('Y-m');
-        
-        // Hitung tanggal gajian bulan ini (tanggal 25)
-        $tgl_gajian_skrg = date('Y-m-25');
-        
-        // Cek apakah tanggal 25 jatuh pada weekend atau tanggal merah
-        // Jika ya, mundurkan sampai hari kerja
-        while (true) {
-            $hari = date("l", strtotime($tgl_gajian_skrg));
-            $tanggal_format = date('Ymd', strtotime($tgl_gajian_skrg));
-            
-            // Cek apakah weekend
-            if ($hari == "Saturday" || $hari == "Sunday") {
-                $tgl_gajian_skrg = date('Y-m-d', strtotime("-1 day", strtotime($tgl_gajian_skrg)));
-                continue;
-            }
-            
-            // Cek apakah tanggal merah
-            if (Util::CheckTanggalMerah($tanggal_format)) {
-                $tgl_gajian_skrg = date('Y-m-d', strtotime("-1 day", strtotime($tgl_gajian_skrg)));
-                continue;
-            }
-            
-            // Jika bukan weekend dan bukan tanggal merah, break
-            break;
+        // Gajian tiap tanggal 25 di hari kerja. Jika tgl 25 akhir pekan, libur
+        // nasional, atau cuti bersama Lebaran/Natal, gajian maju ke hari kerja
+        // sebelumnya (lihat Util::tanggalGajian).
+        $hariIni = Carbon::today();
+        $tglGajian = Util::tanggalGajian($hariIni->year, $hariIni->month);
+        $sudahLewat = $hariIni->gt($tglGajian);
+
+        if ($sudahLewat) {
+            $bulanDepan = $hariIni->copy()->startOfMonth()->addMonth();
+            $tglGajian = Util::tanggalGajian($bulanDepan->year, $bulanDepan->month);
         }
 
-        $date1 = date_create($hariini);
-        $date2 = date_create($tgl_gajian_skrg);
-        $diff = date_diff($date1, $date2);
+        $sisaHari = (int) $hariIni->diffInDays($tglGajian);
+        $infoTanggal = " (" . Util::formatTanggalIndo($tglGajian) . ")";
 
-        if ($diff->format("%R%a") == 0) {
-            $response = "Cek rekening BNI cuy";
-        } else if ($diff->format("%R") == "+") {
-            if ($diff->format("%a") == "1") {
-                $response = "Besok gajian cuy";
-            } else {
-                $response = $diff->format("%a") . " hari lagi gajiannya cuy !!";
-            }
-        } else if ($diff->format("%R") == "-") {
-            // Sudah lewat gajian bulan ini, hitung gajian bulan depan
-            $tgl_gajian_depan = date('Y-m-25', strtotime("+1 month", strtotime($bulan_sekarang)));
-            
-            // Cek apakah tanggal 25 bulan depan jatuh pada weekend atau tanggal merah
-            while (true) {
-                $hari = date("l", strtotime($tgl_gajian_depan));
-                $tanggal_format = date('Ymd', strtotime($tgl_gajian_depan));
-                
-                // Cek apakah weekend
-                if ($hari == "Saturday" || $hari == "Sunday") {
-                    $tgl_gajian_depan = date('Y-m-d', strtotime("-1 day", strtotime($tgl_gajian_depan)));
-                    continue;
-                }
-                
-                // Cek apakah tanggal merah
-                if (Util::CheckTanggalMerah($tanggal_format)) {
-                    $tgl_gajian_depan = date('Y-m-d', strtotime("-1 day", strtotime($tgl_gajian_depan)));
-                    continue;
-                }
-                
-                // Jika bukan weekend dan bukan tanggal merah, break
-                break;
-            }
-
-            $date1 = date_create($hariini);
-            $date2 = date_create($tgl_gajian_depan);
-            $diff = date_diff($date1, $date2);
-            $response = "";
-            
-            if ($diff->format("%a") > 28) {
-                $rand = [
-                    "Baru gajian udah nanyain aja. \n",
-                    "Baru juga gajian. \n",
-                    "Dikemanain tuh gajinya udah abis aja. \n",
-                    "Sabar masih lama gajiannya. \n"
-                ];
-                $response .= $rand[rand(0, 3)];
-            }
-            $response .= $diff->format("%a") . " hari lagi gajiannya cuy !!";
+        if ($sisaHari == 0) {
+            return "Cek rekening BNI cuy" . $infoTanggal;
+        }
+        if ($sisaHari == 1) {
+            return "Besok gajian cuy" . $infoTanggal;
         }
 
-        return $response;
+        $response = "";
+        if ($sudahLewat && $sisaHari > 28) {
+            $rand = [
+                "Baru gajian udah nanyain aja. \n",
+                "Baru juga gajian. \n",
+                "Dikemanain tuh gajinya udah abis aja. \n",
+                "Sabar masih lama gajiannya. \n"
+            ];
+            $response .= $rand[rand(0, count($rand) - 1)];
+        }
+
+        return $response . $sisaHari . " hari lagi gajiannya cuy !!" . $infoTanggal;
     }
 
     public static function mauOT() 
@@ -827,86 +778,98 @@ class Command
         }
     }
 
-    public static function mauTHR() 
+    /**
+     * Format daftar riwayat + prediksi. Entri bertanggal di masa depan diberi
+     * label "(Prediksi)" dan entri terdekat diberi hitung mundur.
+     *
+     * @param array $list [tahun => ['tanggal' => 'Y-m-d', 'teks' => string, 'prediksi' => bool]]
+     */
+    private static function formatJadwalTahunan(array $list, $sapaanHariH)
     {
-        $hari_ini=date_create(date('Y-m-d'));
-        $thr=date_create('2023-04-06');
-        $diff=date_diff($hari_ini,$thr);
-        $add = "";
-        $response="";
+        $hari_ini = date_create(date('Y-m-d'));
+        $header = "";
+        $response = "";
+        $countdownDitambah = false;
+        $adaPrediksi = false;
 
-        if ($diff->format("%R%a") == 0) {
-            $response .= "Cek rekening BNI cuy \n\n";
-        }else if ($diff->format("%R") == "+") {
-            $add = "(".$diff->format("%a")." Hari Lagi !!)";
-        }
-        $response .= "- Tahun 2021 : 30 April 2021 \n";
-        $response .= "- Tahun 2022 : 14 April 2022 \n";
-        $response .= "- Tahun 2023 : 6 April 2023 \n";
-        $response .= "- Tahun 2024 : 25 Maret 2024 \n";
-        $response .= "- Tahun 2025 : 17 Maret 2025 \n";
-        $response .= "- Tahun 2026 : 6 Maret 2026 \n";
+        foreach ($list as $tahun => $item) {
+            $line = "- Tahun ".$tahun." : ".$item['teks'];
+            $diff = date_diff($hari_ini, date_create($item['tanggal']));
+            $selisih = (int) $diff->format("%R%a");
 
-        $tahun_ini = date('Y');
-        $lebaran = '';
-        $array = json_decode(file_get_contents(env("TANGGAL_MERAH")), true);
-        foreach ($array as $key => $value) {
-            $substr = substr($key, 0,4);
-            if ($substr==$tahun_ini) {
-                if (strpos($value['summary'][0], 'Hari Idul Fitri') !== false) {
-                    $lebaran = date('Y-m-d',strtotime($key));
-                    $hariini = date('Y-m-d');
-                    if (strtotime($lebaran)<strtotime($hariini)) {
-                        $tahun_ini = date('Y',strtotime("+1 year",strtotime($hariini)));
-                        continue;
-                    }
-                    break;
+            if ($selisih == 0) {
+                $header = $sapaanHariH."\n\n";
+            } else if ($selisih > 0) {
+                $label = !empty($item['prediksi']) ? "Prediksi" : "";
+                if (!$countdownDitambah) {
+                    $label .= ($label ? ", " : "").$selisih." Hari Lagi !!";
+                    $countdownDitambah = true;
+                }
+                if ($label) {
+                    $line .= " (".$label.")";
                 }
             }
+            $response .= $line."\n";
+            if (!empty($item['prediksi'])) {
+                $adaPrediksi = true;
+            }
         }
-        $thr = date('d M Y',strtotime('-14 days',strtotime($lebaran)));
-        $thn_thr = date('Y',strtotime($thr));
-        if (strtotime(date('Y-m-d')) < strtotime($thr)) {
-            // $response .= "- Tahun ".$thn_thr." : ".$thr." (Mungkin)\n";
+
+        if ($adaPrediksi) {
+            $response .= "\n* Prediksi 2027-2030 by Claude (model: Claude Opus 5.5, effort: low), dibuat Des 2026 berdasarkan pola tahun sebelumnya & estimasi tanggal Lebaran.\n";
         }
-        return $response;
+
+        return $header.$response;
     }
 
-    public static function mauBonus() 
-    {   $tahun_ini = date('Y');
-        $lebaran = '';
-        $array = json_decode(file_get_contents(env("TANGGAL_MERAH")), true);
-        foreach ($array as $key => $value) {
-            $substr = substr($key, 0,4);
-            if ($substr==$tahun_ini) {
-                if (strpos($value['summary'][0], 'Hari Idul Fitri') !== false) {
-                    $lebaran = date('Y-m-d',strtotime($key));
-                    $hariini = date('Y-m-d');
-                    if (strtotime($lebaran)<strtotime($hariini)) {
-                        $tahun_ini = date('Y',strtotime("+1 year",strtotime($hariini)));
-                        continue;
-                    }
-                    break;
-                }
-            }
-        }
-        $bonus = date('d M Y',strtotime('-7 days',strtotime($lebaran)));
-        $response = "- Tahun 2020 : 20 Januari 2020 \n";
-        $response .= "- Tahun 2021 : 29 April 2021 \n";
-        $response .= "- Tahun 2022 : 28 April 2022 (50%) & Juni 2022 (50%) \n";
-        $response .= "- Tahun 2023 : 28 Maret 2023 (90%) & 25 Mei 2023 (10%) \n";
-        $response .= "- Tahun 2024 : 25 Maret 2024 (100%)\n";
-        $thn_bonus = date('Y',strtotime($bonus));
-        if (strtotime(date('Y-m-d')) < strtotime($bonus)) {
-            $response .= "- Tahun 2025 : 25 Maret 2025 (100%)\n";
-            $response .= "- Tahun 2026 : 31 Maret 2026 (100%)\n";
-            $response .= "- Tahun ".$thn_bonus." : ".$bonus." (Mungkin)\n";
-        }else{
-            $response .= "- Tahun 2025 : 25 Maret 2025 (100%)\n";
-            $response .= "- Tahun 2026 : 31 Maret 2026 (100%)\n";
-        }
+    public static function mauTHR()
+    {
+        // Pola: THR cair sekitar H-14 sebelum Lebaran (2025: H-14, 2026: H-14),
+        // digeser ke hari kerja terdekat sebelumnya jika jatuh di akhir pekan.
+        // Tanggal Lebaran 2027-2030 = estimasi hisab, bisa geser +-1 hari (isbat).
+        $list = [
+            '2021' => ['tanggal' => '2021-04-30', 'teks' => '30 April 2021'],
+            '2022' => ['tanggal' => '2022-04-14', 'teks' => '14 April 2022'],
+            '2023' => ['tanggal' => '2023-04-06', 'teks' => '6 April 2023'],
+            '2024' => ['tanggal' => '2024-03-25', 'teks' => '25 Maret 2024'],
+            '2025' => ['tanggal' => '2025-03-17', 'teks' => '17 Maret 2025'],
+            '2026' => ['tanggal' => '2026-03-06', 'teks' => '6 Maret 2026'],
+            // Lebaran ~10 Mar 2027 (Rabu) -> H-14 = Rabu 24 Feb 2027
+            '2027' => ['tanggal' => '2027-02-24', 'teks' => '24 Februari 2027', 'prediksi' => true],
+            // Lebaran ~27 Feb 2028 (Minggu) -> H-14 Minggu, maju ke Jumat 11 Feb 2028
+            '2028' => ['tanggal' => '2028-02-11', 'teks' => '11 Februari 2028', 'prediksi' => true],
+            // Lebaran ~15 Feb 2029 (Kamis) -> H-14 = Kamis 1 Feb 2029
+            '2029' => ['tanggal' => '2029-02-01', 'teks' => '1 Februari 2029', 'prediksi' => true],
+            // Lebaran ~5 Feb 2030 (Selasa) -> H-14 = Selasa 22 Jan 2030
+            '2030' => ['tanggal' => '2030-01-22', 'teks' => '22 Januari 2030', 'prediksi' => true],
+        ];
 
-        return $response;
+        return self::formatJadwalTahunan($list, "Cek rekening BNI cuy");
+    }
+
+    public static function mauBonus()
+    {
+        // Pola: sejak 2023 bonus cair akhir Maret (tutup buku Q1). Saat Lebaran
+        // jatuh sebelum akhir Maret (2026), bonus tetap cair akhir Maret, bukan
+        // ikut Lebaran. Lebaran 2027-2030 jatuh Feb/awal Mar, jadi prediksi
+        // bonus = hari kerja terakhir bulan Maret.
+        $list = [
+            '2020' => ['tanggal' => '2020-01-20', 'teks' => '20 Januari 2020'],
+            '2021' => ['tanggal' => '2021-04-29', 'teks' => '29 April 2021'],
+            '2022' => ['tanggal' => '2022-06-30', 'teks' => '28 April 2022 (50%) & Juni 2022 (50%)'],
+            '2023' => ['tanggal' => '2023-05-25', 'teks' => '28 Maret 2023 (90%) & 25 Mei 2023 (10%)'],
+            '2024' => ['tanggal' => '2024-03-25', 'teks' => '25 Maret 2024 (100%)'],
+            '2025' => ['tanggal' => '2025-03-25', 'teks' => '25 Maret 2025 (100%)'],
+            '2026' => ['tanggal' => '2026-03-31', 'teks' => '31 Maret 2026 (100%)'],
+            '2027' => ['tanggal' => '2027-03-31', 'teks' => '31 Maret 2027 (100%)', 'prediksi' => true],
+            '2028' => ['tanggal' => '2028-03-31', 'teks' => '31 Maret 2028 (100%)', 'prediksi' => true],
+            // 31 Mar 2029 Sabtu & 30 Mar 2029 Jumat Agung (libur) -> Kamis 29 Mar 2029
+            '2029' => ['tanggal' => '2029-03-29', 'teks' => '29 Maret 2029 (100%)', 'prediksi' => true],
+            // 31 Mar 2030 Minggu -> Jumat 29 Mar 2030
+            '2030' => ['tanggal' => '2030-03-29', 'teks' => '29 Maret 2030 (100%)', 'prediksi' => true],
+        ];
+
+        return self::formatJadwalTahunan($list, "Bonus cair hari ini cuy");
     }
 
     public static function mauSholat()
@@ -981,45 +944,38 @@ class Command
 
     public static function mauPuasa()
     {
-        $tahun_ini = date('Y');
-        $puasa = '';
-        $lebaran = '';
-        $array = json_decode(file_get_contents(env("TANGGAL_MERAH")), true);
-        foreach ($array as $key => $value) {
-            $substr = substr($key, 0,4);
-            if ($substr==$tahun_ini) {
-                if (strpos($value['summary'][0], 'Hari Idul Fitri') !== false) {
-                    $lebaran = date('Y-m-d',strtotime($key));
-                    $hariini = date('Y-m-d');
-                    if (strtotime($lebaran)<strtotime($hariini)) {
-                        $tahun_ini = date('Y',strtotime("+1 year",strtotime($hariini)));
-                        continue;
-                    }
-                    break;
-                }
-            }
+        $hariIni = Carbon::today();
+        $info = Util::getInfoRamadan($hariIni);
+        if ($info === null) {
+            return "Data tanggal puasa belum tersedia cuy";
         }
-        $puasa = date('Y-m-d',strtotime('-30 days',strtotime($lebaran)));
 
-        $hari_ini=date_create(date('Y-m-d'));
-        $date2=date_create($puasa);
-        $diff=date_diff($hari_ini,$date2);
+        $puasa = $info['puasa'];
+        $lebaran = $info['lebaran'];
+        $tglPuasa = Util::formatTanggalIndo($puasa);
+        $tglLebaran = Util::formatTanggalIndo($lebaran);
+        $keterangan = $info['pasti'] ? "" : " (Bisa Berubah)";
+        $menujuPuasa = (int) $hariIni->diffInDays($puasa, false);
+        $menujuLebaran = (int) $hariIni->diffInDays($lebaran, false);
 
-        $date3=date_create($lebaran);
-        $diff_lebaran=date_diff($hari_ini,$date3);
-
-        $response = "Informasi Tanggal Mulai dan Akhir Puasa Tahun ini :\n\n";
-        if ($diff->format("%R%a") == 0) {
-                $response .= "- Hari ini hari pertama puasa, Selamat Berpuasa. \n";
-                $response .= "- ".$diff_lebaran->format("%a")." Hari Menuju Lebaran \n";
-                $response .= "- Lebaran Diperkirakan Tanggal ".date('d M Y',strtotime($lebaran))."\n";
-        }elseif ($diff->format("%R") == "+") {
-                $response .= "- Puasa Diperkirakan dimulai Tanggal ".date('d M Y',strtotime($puasa))."\n";
-                $response .= "- ".$diff->format("%a")." Hari Menuju Puasa \n";
-        }else if ($diff->format("%R") == "-") {
-                $response .= "- ".$diff_lebaran->format("%a")." Hari Menuju Lebaran \n";
-                $response .= "- Lebaran Jatuh pada Tanggal ".date('d M Y',strtotime($lebaran))." (Bisa Berubah)\n";
+        $response = "Informasi Puasa & Lebaran " . $lebaran->year . " :\n\n";
+        if ($menujuLebaran == 0) {
+            $response .= "- Hari ini Lebaran, Selamat Hari Raya Idul Fitri. Mohon maaf lahir dan batin \n";
+        } elseif ($menujuPuasa > 0) {
+            $response .= "- Puasa diperkirakan mulai " . $tglPuasa . "\n";
+            $response .= "- " . $menujuPuasa . " Hari Menuju Puasa \n";
+            $response .= "- Lebaran diperkirakan " . $tglLebaran . $keterangan . "\n";
+        } elseif ($menujuPuasa == 0) {
+            $response .= "- Hari ini hari pertama puasa (" . $tglPuasa . "), Selamat Berpuasa \n";
+            $response .= "- " . $menujuLebaran . " Hari Menuju Lebaran \n";
+            $response .= "- Lebaran diperkirakan " . $tglLebaran . $keterangan . "\n";
+        } else {
+            $hariKe = abs($menujuPuasa) + 1;
+            $response .= "- Hari ini puasa hari ke-" . $hariKe . " (mulai " . $tglPuasa . ") \n";
+            $response .= "- " . $menujuLebaran . " Hari Menuju Lebaran \n";
+            $response .= "- Lebaran diperkirakan " . $tglLebaran . $keterangan . "\n";
         }
+
         return $response;
     }
 

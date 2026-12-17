@@ -14,6 +14,155 @@ class Util
             return false;
     }
 
+    /** Cache kalender libur V2 per request supaya tidak fetch berulang. */
+    private static $hariLiburV2 = null;
+
+    /**
+     * Kalender libur nasional + cuti bersama (format key 'Y-m-d').
+     * Sumber V1 (TANGGAL_MERAH) sudah deprecated dan berhenti di 2024.
+     * Jika gagal fetch, return [] sehingga hanya akhir pekan yang dianggap libur.
+     */
+    public static function getHariLiburV2()
+    {
+        if (self::$hariLiburV2 !== null) {
+            return self::$hariLiburV2;
+        }
+
+        $url = env('TANGGAL_MERAH_V2', 'https://raw.githubusercontent.com/guangrei/APIHariLibur_V2/main/calendar.json');
+        $context = stream_context_create(['http' => ['timeout' => 10]]);
+        $raw = @file_get_contents($url, false, $context);
+        $data = $raw !== false ? json_decode($raw, true) : null;
+
+        if (!is_array($data)) {
+            Log::warning('Gagal mengambil kalender libur V2');
+            $data = [];
+        }
+
+        return self::$hariLiburV2 = $data;
+    }
+
+    /**
+     * Apakah tanggal ini BUKAN hari kerja untuk keperluan gajian:
+     * akhir pekan, libur nasional, atau cuti bersama Idul Fitri / Natal.
+     * Cuti bersama lain (Imlek, Nyepi, dsb) tetap dihitung hari kerja.
+     */
+    public static function isLiburGajian(\Carbon\Carbon $tanggal)
+    {
+        if ($tanggal->isWeekend()) {
+            return true;
+        }
+
+        $libur = self::getHariLiburV2();
+        $item = $libur[$tanggal->format('Y-m-d')] ?? null;
+        if (!is_array($item) || empty($item['holiday'])) {
+            return false;
+        }
+
+        $summary = $item['summary'][0] ?? '';
+        $isCutiBersama = stripos($summary, 'Cuti Bersama') !== false
+            || stripos($summary, 'Joint Holiday') !== false;
+
+        if (!$isCutiBersama) {
+            return true;
+        }
+
+        return stripos($summary, 'Idul Fitri') !== false
+            || stripos($summary, 'Natal') !== false;
+    }
+
+    /**
+     * Cadangan perkiraan 1 Syawal (estimasi hisab) jika kalender V2 gagal
+     * diambil atau belum memuat tahun tersebut. Sama dengan dasar prediksi THR.
+     */
+    private const PERKIRAAN_LEBARAN = [
+        '2027-03-10',
+        '2028-02-27',
+        '2029-02-15',
+        '2030-02-05',
+    ];
+
+    /**
+     * Info Ramadan terdekat yang belum lewat (Lebaran >= hari ini).
+     *
+     * @return array|null ['puasa' => Carbon, 'lebaran' => Carbon, 'pasti' => bool]
+     *                    null jika tidak ada data sama sekali.
+     */
+    public static function getInfoRamadan(\Carbon\Carbon $hariIni)
+    {
+        $hariIni = $hariIni->copy()->startOfDay();
+        $libur = self::getHariLiburV2();
+        ksort($libur);
+
+        // Kumpulkan hari pertama Idul Fitri & 1 Ramadan per tahun dari V2.
+        $lebaranPerTahun = [];
+        $ramadanPerTahun = [];
+        foreach ($libur as $tgl => $item) {
+            if (!is_array($item) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) {
+                continue;
+            }
+            $tahun = substr($tgl, 0, 4);
+            $summary = $item['summary'][0] ?? '';
+            if (stripos($summary, 'Hari Idul Fitri') === 0 && !isset($lebaranPerTahun[$tahun])) {
+                $lebaranPerTahun[$tahun] = [
+                    'tanggal' => $tgl,
+                    'pasti'   => stripos($summary, 'belum pasti') === false,
+                ];
+            }
+            if (stripos($summary, '1 Ramadan') === 0 && !isset($ramadanPerTahun[$tahun])) {
+                $ramadanPerTahun[$tahun] = $tgl;
+            }
+        }
+
+        foreach (self::PERKIRAAN_LEBARAN as $tgl) {
+            $tahun = substr($tgl, 0, 4);
+            if (!isset($lebaranPerTahun[$tahun])) {
+                $lebaranPerTahun[$tahun] = ['tanggal' => $tgl, 'pasti' => false];
+            }
+        }
+        ksort($lebaranPerTahun);
+
+        foreach ($lebaranPerTahun as $tahun => $info) {
+            $lebaran = \Carbon\Carbon::parse($info['tanggal'])->startOfDay();
+            if ($lebaran->lt($hariIni)) {
+                continue;
+            }
+            // Tanpa data 1 Ramadan, puasa diperkirakan 30 hari sebelum Lebaran.
+            $puasa = isset($ramadanPerTahun[$tahun])
+                ? \Carbon\Carbon::parse($ramadanPerTahun[$tahun])->startOfDay()
+                : $lebaran->copy()->subDays(30);
+
+            return ['puasa' => $puasa, 'lebaran' => $lebaran, 'pasti' => $info['pasti']];
+        }
+
+        return null;
+    }
+
+    /** Format tanggal Indonesia, contoh: 25 Mei 2025. */
+    public static function formatTanggalIndo(\Carbon\Carbon $tanggal)
+    {
+        $bulan = [
+            1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+            'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+        ];
+
+        return $tanggal->day . ' ' . $bulan[$tanggal->month] . ' ' . $tanggal->year;
+    }
+
+    /**
+     * Tanggal gajian bulan tertentu: tanggal 25, dimajukan ke hari kerja
+     * sebelumnya jika tanggal 25 libur / cuti bersama Lebaran-Natal.
+     */
+    public static function tanggalGajian($tahun, $bulan)
+    {
+        $tanggal = \Carbon\Carbon::create($tahun, $bulan, 25)->startOfDay();
+        // Batas 24 iterasi agar tidak pernah keluar dari bulan yang sama.
+        for ($i = 0; $i < 24 && self::isLiburGajian($tanggal); $i++) {
+            $tanggal->subDay();
+        }
+
+        return $tanggal;
+    }
+
     public static function sendMessageHTML($data,$chatId)
     {
         $url = "https://api.telegram.org/bot" . env('TELEGRAM_BOT_TOKEN') . "/sendMessage"
